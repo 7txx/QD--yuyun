@@ -51,7 +51,8 @@ def init_selenium(debug=False, headless=False):
     if debug and not is_github_actions:
         ops.add_experimental_option("detach", True)
 
-    # 优先级：显式 CHROMEDRIVER_PATH > 仓库自带 chromedriver > Selenium Manager 自动查找
+    # 优先级：显式 CHROMEDRIVER_PATH > 本地 chromedriver > Selenium Manager 自动查找
+    # GitHub Actions 上跳过仓库自带的 chromedriver（clone 下来没有 +x 权限，且版本可能不匹配）
     driver_path = None
     explicit = os.environ.get("CHROMEDRIVER_PATH", "").strip()
     repo_local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chromedriver")
@@ -60,14 +61,14 @@ def init_selenium(debug=False, headless=False):
     if explicit and os.path.exists(explicit):
         driver_path = explicit
         logger.info(f"使用环境变量指定的 chromedriver: {driver_path}")
-    elif os.path.exists(repo_local):
+    elif not is_github_actions and os.path.exists(repo_local):
         driver_path = repo_local
         logger.info(f"使用仓库自带 chromedriver: {driver_path}")
-    elif os.path.exists(repo_local_exe):
+    elif not is_github_actions and os.path.exists(repo_local_exe):
         driver_path = repo_local_exe
         logger.info(f"使用仓库自带 chromedriver.exe: {driver_path}")
     else:
-        logger.info("未找到本地 chromedriver，交由 Selenium Manager 自动查找")
+        logger.info("交由 Selenium Manager 自动查找 chromedriver")
 
     try:
         if driver_path:
