@@ -314,66 +314,101 @@ def sign_in_account(user, pwd, debug=False, headless=False):
         driver.get("https://app.rainyun.com/auth/login")
         wait = WebDriverWait(driver, timeout)
         
-        # 登录流程
-        username = wait.until(EC.visibility_of_element_located((By.NAME, 'login-field')))
-        password = wait.until(EC.visibility_of_element_located((By.NAME, 'login-password')))
-        try:
-            login_button = wait.until(EC.element_to_be_clickable((By.XPATH, '//*[@id="app"]/div[1]/div[1]/div/div[2]/fade/div/div/span/form/button')))
-        except:
-            login_button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[type="submit"]')))
+        # 登录流程：尝试两种方式——JS click（快）和 ActionChains（像人类）
+        login_attempts = [
+            ("js_click", lambda lb: driver.execute_script("arguments[0].click();", lb)),
+            ("human_click", lambda lb: ActionChains(driver).move_to_element(lb).pause(0.3).click().perform()),
+        ]
+        
+        logged_in = False
+        final_url = ""
+        final_title = ""
+        
+        for attempt_name, click_fn in login_attempts:
+            logger.info(f"登录尝试 [{attempt_name}]")
             
-        username.clear()
-        password.clear()
-        username.send_keys(user)
-        time.sleep(0.5)
-        password.send_keys(pwd)
-        time.sleep(0.5)
-        driver.execute_script("arguments[0].click();", login_button)
-        logger.info("已点击登录按钮")
-        
-        # 先正常等 20 秒（原逻辑）
-        time.sleep(20)
-        
-        # 快速检查：URL 变了吗？
-        quick_url = driver.current_url
-        quick_ok = "dashboard" in quick_url
-        if not quick_ok:
-            logger.info("20秒后仍未跳转，多等 10 秒看是否有延迟加载的 PoW...")
+            # 刷新页面，重新填账号密码
+            driver.get("https://app.rainyun.com/auth/login")
+            time.sleep(3)
+            
+            username = wait.until(EC.visibility_of_element_located((By.NAME, 'login-field')))
+            password = wait.until(EC.visibility_of_element_located((By.NAME, 'login-password')))
+            try:
+                login_button = wait.until(EC.element_to_be_clickable((By.XPATH, '//*[@id="app"]/div[1]/div[1]/div/div[2]/fade/div/div/span/form/button')))
+            except:
+                login_button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[type="submit"]')))
+            
+            username.clear()
+            password.clear()
+            # 模拟人类慢速输入
+            for c in user:
+                username.send_keys(c)
+                time.sleep(random.uniform(0.03, 0.08))
+            time.sleep(random.uniform(0.3, 0.8))
+            password.clear()
+            for c in pwd:
+                password.send_keys(c)
+                time.sleep(random.uniform(0.03, 0.08))
+            time.sleep(random.uniform(0.3, 0.8))
+            
+            click_fn(login_button)
+            logger.info(f"已点击登录按钮 [{attempt_name}]")
+            
+            # 先正常等 20 秒
+            time.sleep(20)
+            
+            # 检查跳转
+            current_url = driver.current_url
+            if "dashboard" in current_url:
+                logger.info(f"✓ [{attempt_name}] 登录成功！URL={current_url}")
+                logged_in = True
+                final_url = current_url
+                break
+            
+            # 没跳转，多等 10 秒看 PoW
+            logger.info(f"20秒后仍未跳转，多等 10 秒...")
             time.sleep(10)
             driver.switch_to.default_content()
             try:
                 pow_frame = driver.find_element(By.ID, 'tcaptcha_iframe_dy')
-                logger.warning("30 秒后出现验证码 iframe！")
+                logger.warning(f"30 秒后出现验证码 iframe！")
                 driver.switch_to.frame("tcaptcha_iframe_dy")
                 process_captcha()
+                time.sleep(5)
+                driver.switch_to.default_content()
+                if "dashboard" in driver.current_url:
+                    logger.info(f"✓ [{attempt_name}+验证码] 登录成功！")
+                    logged_in = True
+                    final_url = driver.current_url
+                    break
             except:
-                logger.info("30 秒后仍无验证码 iframe")
+                logger.info(f"30 秒后仍无验证码 iframe")
+            
+            current_url = driver.current_url
+            logger.info(f"✗ [{attempt_name}] 失败，URL={current_url}")
+            
+            # 保存诊断
+            try:
+                body_text = driver.find_element(By.TAG_NAME, 'body').text[:300]
+                logger.info(f"页面文本: {body_text[:200]}")
+            except:
+                pass
+            
+            if attempt_name == "js_click":
+                logger.info("准备 retry，改用人类模拟点击...")
+            else:
+                final_url = current_url
+                break
         
-        time.sleep(5)
+        time.sleep(3)
         driver.switch_to.default_content()
         
-        # 诊断日志：登录后 URL 和标题，帮助判断 PoW 拦截情况
-        post_login_url = driver.current_url
+        post_login_url = final_url or driver.current_url
         try:
             post_login_title = driver.title
         except:
             post_login_title = "N/A"
-        logger.info(f"登录后状态: URL={post_login_url}, Title={post_login_title}")
-        
-        # 失败时保存诊断信息（截图 + 页面文本）
-        if "dashboard" not in post_login_url:
-            diag_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temp")
-            os.makedirs(diag_dir, exist_ok=True)
-            try:
-                driver.save_screenshot(os.path.join(diag_dir, f"login_fail_{user}.png"))
-                logger.info(f"已保存失败截图: login_fail_{user}.png")
-            except Exception as e:
-                logger.warning(f"保存截图失败: {e}")
-            try:
-                body_text = driver.find_element(By.TAG_NAME, 'body').text[:500]
-                logger.info(f"页面文本片段: {body_text[:300]}")
-            except Exception as e:
-                logger.warning(f"获取页面文本失败: {e}")
+        logger.info(f"最终登录状态: URL={post_login_url}, Title={post_login_title}")
         
         if "dashboard" in post_login_url:
             logger.info("登录成功！")
