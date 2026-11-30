@@ -29,13 +29,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       
-      - name: 安装Chrome和ChromeDriver
+      - name: 安装Chrome
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y google-chrome-stable chromedriver
-          # 验证版本
+          sudo apt-get install -y google-chrome-stable
           echo "Chrome: $(google-chrome --version)"
-          echo "ChromeDriver: $(chromedriver --version)"
+          # Selenium Manager 会自动下载匹配版本的 chromedriver，无需手动安装
       
       - name: 确保temp目录存在
         run: mkdir -p temp
@@ -62,7 +61,7 @@ jobs:
           
           HEADLESS: "true"
           DEBUG: "false"
-          CHROMEDRIVER_PATH: "/usr/bin/chromedriver"
+          # 不设 CHROMEDRIVER_PATH，让 Selenium Manager 自动匹配
       
       - name: 清理临时文件
         run: rm -rf temp
