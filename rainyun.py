@@ -19,32 +19,20 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.wait import WebDriverWait
 
+# 初始化 logger（放顶部，避免 download_image 里引用时还没定义）
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
+
 try:
     from dotenv import load_dotenv
     load_dotenv()
 except Exception:
     pass
-# --- 修复1：正确的 webdriver_manager 导入 ---
-try:
-    from webdriver_manager.chrome import ChromeDriverManager
-    try:
-        from webdriver_manager.core.utils import ChromeType
-    except ImportError:
-        try:
-            from webdriver_manager.chrome import ChromeType
-        except ImportError:
-            ChromeType = None
-except ImportError:
-    print("webdriver_manager未安装，将使用备用方式")
-    ChromeDriverManager = None
-    ChromeType = None
 
-# --- 修复2：确保 notify 正常导入 ---
+# notify 通知模块
 try:
     from notify import send
-    print("已加载通知模块 (notify.py)")
 except ImportError:
-    print("警告: 未找到 notify.py，将无法发送通知。")
     def send(*args, **kwargs):
         pass
 
@@ -62,28 +50,36 @@ def init_selenium(debug=False, headless=False):
     is_github_actions = os.environ.get("GITHUB_ACTIONS", "false") == "true"
     if debug and not is_github_actions:
         ops.add_experimental_option("detach", True)
-    
-    try:
-        if ChromeDriverManager:
-            if ChromeType and hasattr(ChromeType, 'GOOGLE'):
-                manager = ChromeDriverManager(chrome_type=ChromeType.GOOGLE)
-            else:
-                manager = ChromeDriverManager()
-            driver_path = manager.install()
-            service = Service(driver_path)
-            driver = webdriver.Chrome(service=service, options=ops)
-            return driver
-    except Exception as e:
-        print(f"webdriver-manager失败: {e}")
 
-    # 备用方案
+    # 优先级：显式 CHROMEDRIVER_PATH > 仓库自带 chromedriver > Selenium Manager 自动查找
+    driver_path = None
+    explicit = os.environ.get("CHROMEDRIVER_PATH", "").strip()
+    repo_local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chromedriver")
+    repo_local_exe = repo_local + ".exe"
+
+    if explicit and os.path.exists(explicit):
+        driver_path = explicit
+        logger.info(f"使用环境变量指定的 chromedriver: {driver_path}")
+    elif os.path.exists(repo_local):
+        driver_path = repo_local
+        logger.info(f"使用仓库自带 chromedriver: {driver_path}")
+    elif os.path.exists(repo_local_exe):
+        driver_path = repo_local_exe
+        logger.info(f"使用仓库自带 chromedriver.exe: {driver_path}")
+    else:
+        logger.info("未找到本地 chromedriver，交由 Selenium Manager 自动查找")
+
     try:
-        driver = webdriver.Chrome(options=ops)
+        if driver_path:
+            service = Service(driver_path)
+        else:
+            service = Service()  # Selenium 4.6+ Manager 自动找
+        driver = webdriver.Chrome(service=service, options=ops)
+        logger.info("Selenium 初始化成功")
         return driver
-    except Exception:
-        pass
-        
-    raise Exception("无法初始化Selenium WebDriver")
+    except Exception as e:
+        logger.exception(f"Selenium 初始化失败: {e}")
+        raise
 
 def download_image(url, filename):
     os.makedirs("temp", exist_ok=True)
@@ -448,14 +444,11 @@ if __name__ == "__main__":
     headless = os.environ.get('HEADLESS', 'false').lower() == 'true'
     if is_github_actions: headless = True
     
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-    logger = logging.getLogger(__name__)
-    
     ocr = None
     det = None
     wait = None
 
-    ver = "2.2 (Fix)"
+    ver = "2.3 (Fix: 移除 wdm 依赖，改用 Selenium Manager)"
     logger.info("------------------------------------------------------------------")
     logger.info(f"雨云自动签到工作流 v{ver}")
     logger.info("------------------------------------------------------------------")
