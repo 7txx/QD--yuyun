@@ -305,14 +305,30 @@ def sign_in_account(user, pwd, debug=False, headless=False):
         # 临时将 driver 设为全局，供 process_captcha 使用
         globals()['driver'] = driver 
         
+        # 注入 stealth + Network hook（每次页面加载自动生效）
+        net_hook = """
+            window.__debugNet = [];
+            const origFetch = window.fetch;
+            window.fetch = async function(...args) {
+                const url = typeof args[0] === 'string' ? args[0] : args[0].url;
+                window.__debugNet.push({t:'fetch', u:url, m: args[1]?.method || 'GET', ts: Date.now()});
+                try { return await origFetch.apply(this, args); } catch(e) { throw e; }
+            };
+            const origOpen = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+                window.__debugNet.push({t:'xhr', u:url, m: method, ts: Date.now()});
+                return origOpen.apply(this, arguments);
+            };
+        """
         try:
-            with open("stealth.min.js", mode="r") as f: js = f.read()
+            with open("stealth.min.js", mode="r") as f:
+                js = f.read() + "\n" + net_hook
             driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": js})
-        except: pass
+            logger.info("已注入 stealth + Network 拦截")
+        except Exception as e:
+            logger.warning(f"stealth/Network 注入失败: {e}")
         
         logger.info("发起登录请求")
-        driver.get("https://app.rainyun.com/auth/login")
-        wait = WebDriverWait(driver, timeout)
         
         # 登录流程：尝试两种方式——JS click（快）和 ActionChains（像人类）
         login_attempts = [
@@ -386,6 +402,18 @@ def sign_in_account(user, pwd, debug=False, headless=False):
             
             current_url = driver.current_url
             logger.info(f"✗ [{attempt_name}] 失败，URL={current_url}")
+            
+            # === 关键：抓 Network 日志，看登录请求发没发 ===
+            try:
+                net_logs = driver.execute_script("return window.__debugNet || []")
+                login_related = [log for log in net_logs if 'login' in log.get('u','').lower() or 'auth' in log.get('u','').lower()]
+                logger.info(f"[Network] 点击后捕获 {len(net_logs)} 个请求，其中登录相关: {len(login_related)} 个")
+                for log in login_related[:10]:
+                    logger.info(f"  [{log['t']}] {log['m']} {log['u'][:100]}")
+                if not login_related:
+                    logger.warning("[Network] ⚠️ 点击后没有任何登录/认证请求！submit 被前端拦截了")
+            except Exception as e:
+                logger.info(f"[Network] 日志获取失败: {e}")
             
             # 保存诊断
             try:
