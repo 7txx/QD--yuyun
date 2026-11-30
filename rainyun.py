@@ -329,6 +329,8 @@ def sign_in_account(user, pwd, debug=False, headless=False):
             logger.warning(f"stealth/Network 注入失败: {e}")
         
         logger.info("发起登录请求")
+        driver.get("https://app.rainyun.com/auth/login")
+        wait = WebDriverWait(driver, timeout)
         
         # 登录流程：尝试两种方式——JS click（快）和 ActionChains（像人类）
         login_attempts = [
