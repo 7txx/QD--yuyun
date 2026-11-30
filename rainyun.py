@@ -329,15 +329,25 @@ def sign_in_account(user, pwd, debug=False, headless=False):
         password.send_keys(pwd)
         time.sleep(0.5)
         driver.execute_script("arguments[0].click();", login_button)
+        logger.info("已点击登录按钮")
         
-        # 登录验证码
-        try:
-            wait.until(EC.visibility_of_element_located((By.ID, 'tcaptcha_iframe_dy')))
-            logger.warning("触发验证码！")
-            driver.switch_to.frame("tcaptcha_iframe_dy")
-            process_captcha()
-        except TimeoutException:
-            logger.info("未触发验证码")
+        # 先正常等 20 秒（原逻辑）
+        time.sleep(20)
+        
+        # 快速检查：URL 变了吗？
+        quick_url = driver.current_url
+        quick_ok = "dashboard" in quick_url
+        if not quick_ok:
+            logger.info("20秒后仍未跳转，多等 10 秒看是否有延迟加载的 PoW...")
+            time.sleep(10)
+            driver.switch_to.default_content()
+            try:
+                pow_frame = driver.find_element(By.ID, 'tcaptcha_iframe_dy')
+                logger.warning("30 秒后出现验证码 iframe！")
+                driver.switch_to.frame("tcaptcha_iframe_dy")
+                process_captcha()
+            except:
+                logger.info("30 秒后仍无验证码 iframe")
         
         time.sleep(5)
         driver.switch_to.default_content()
@@ -349,6 +359,21 @@ def sign_in_account(user, pwd, debug=False, headless=False):
         except:
             post_login_title = "N/A"
         logger.info(f"登录后状态: URL={post_login_url}, Title={post_login_title}")
+        
+        # 失败时保存诊断信息（截图 + 页面文本）
+        if "dashboard" not in post_login_url:
+            diag_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temp")
+            os.makedirs(diag_dir, exist_ok=True)
+            try:
+                driver.save_screenshot(os.path.join(diag_dir, f"login_fail_{user}.png"))
+                logger.info(f"已保存失败截图: login_fail_{user}.png")
+            except Exception as e:
+                logger.warning(f"保存截图失败: {e}")
+            try:
+                body_text = driver.find_element(By.TAG_NAME, 'body').text[:500]
+                logger.info(f"页面文本片段: {body_text[:300]}")
+            except Exception as e:
+                logger.warning(f"获取页面文本失败: {e}")
         
         if "dashboard" in post_login_url:
             logger.info("登录成功！")
