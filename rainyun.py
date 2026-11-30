@@ -342,7 +342,15 @@ def sign_in_account(user, pwd, debug=False, headless=False):
         time.sleep(5)
         driver.switch_to.default_content()
         
-        if "dashboard" in driver.current_url:
+        # 诊断日志：登录后 URL 和标题，帮助判断 PoW 拦截情况
+        post_login_url = driver.current_url
+        try:
+            post_login_title = driver.title
+        except:
+            post_login_title = "N/A"
+        logger.info(f"登录后状态: URL={post_login_url}, Title={post_login_title}")
+        
+        if "dashboard" in post_login_url:
             logger.info("登录成功！")
             logger.info("正在转到赚取积分页")
             
@@ -429,6 +437,7 @@ def sign_in_account(user, pwd, debug=False, headless=False):
             logger.info("任务执行成功！")
             return True, user, current_points, None
         else:
+            logger.error(f"登录失败: 页面未跳转到 dashboard，仍在 {post_login_url}")
             return False, user, 0, "登录失败"
 
     except Exception as e:
