@@ -311,13 +311,30 @@ def sign_in_account(user, pwd, debug=False, headless=False):
             const origFetch = window.fetch;
             window.fetch = async function(...args) {
                 const url = typeof args[0] === 'string' ? args[0] : args[0].url;
+                const isLogin = url.includes('/user/login');
                 window.__debugNet.push({t:'fetch', u:url, m: args[1]?.method || 'GET', ts: Date.now()});
-                try { return await origFetch.apply(this, args); } catch(e) { throw e; }
+                const res = await origFetch.apply(this, args);
+                if (isLogin) {
+                    const text = await res.clone().text().catch(() => '');
+                    window.__debugNet[window.__debugNet.length-1].resp = {status: res.status, body: text.substring(0, 500)};
+                }
+                return res;
             };
             const origOpen = XMLHttpRequest.prototype.open;
+            const origSend = XMLHttpRequest.prototype.send;
             XMLHttpRequest.prototype.open = function(method, url) {
                 window.__debugNet.push({t:'xhr', u:url, m: method, ts: Date.now()});
+                this._isLogin = url.includes('/user/login');
                 return origOpen.apply(this, arguments);
+            };
+            XMLHttpRequest.prototype.send = function(...args) {
+                if (this._isLogin) {
+                    this.addEventListener('loadend', function() {
+                        const idx = window.__debugNet.length - 1;
+                        window.__debugNet[idx].resp = {status: this.status, body: (this.responseText||'').substring(0, 500)};
+                    });
+                }
+                return origSend.apply(this, args);
             };
         """
         try:
@@ -412,6 +429,10 @@ def sign_in_account(user, pwd, debug=False, headless=False):
                 logger.info(f"[Network] 点击后捕获 {len(net_logs)} 个请求，其中登录相关: {len(login_related)} 个")
                 for log in login_related[:10]:
                     logger.info(f"  [{log['t']}] {log['m']} {log['u'][:100]}")
+                    if log.get('resp'):
+                        resp = log['resp']
+                        body_preview = (resp['body'] or '')[:300].replace('\n',' ')
+                        logger.info(f"    → HTTP {resp['status']}, body={body_preview}")
                 if not login_related:
                     logger.warning("[Network] ⚠️ 点击后没有任何登录/认证请求！submit 被前端拦截了")
             except Exception as e:
